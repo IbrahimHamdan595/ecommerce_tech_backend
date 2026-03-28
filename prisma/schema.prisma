@@ -1,0 +1,460 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+model User {
+  id         String   @id @default(uuid())
+  email      String   @unique
+  password   String
+  firstName  String?
+  lastName   String?
+  phone      String?
+  role       UserRole @default(CUSTOMER)
+  isVerified Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  orders    Order[]
+  cart      Cart?
+  addresses Address[]
+  reviews   Review[]
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  SUPER_ADMIN
+}
+
+// ============================================
+// CATEGORIES (Tech Components Organization)
+// ============================================
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  description String?
+  imageUrl    String?
+  parentId    String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Self-referential for subcategories
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryHierarchy")
+
+  // Relations
+  subCategories SubCategory[]
+  products      Product[]
+}
+
+model SubCategory {
+  id         String   @id @default(uuid())
+  name       String
+  slug       String   @unique
+  categoryId String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  category Category  @relation(fields: [categoryId], references: [id])
+  products Product[]
+}
+
+// ============================================
+// PRODUCTS (Tech Components)
+// ============================================
+
+model Product {
+  id               String   @id @default(uuid())
+  name             String
+  slug             String   @unique
+  sku              String   @unique
+  description      String?  @db.Text
+  shortDescription String?
+  price            Decimal  @db.Decimal(10, 2)
+  compareAtPrice   Decimal? @db.Decimal(10, 2)
+  costPerItem      Decimal? @db.Decimal(10, 2)
+
+  // Inventory Management
+  quantity          Int     @default(0)
+  lowStockThreshold Int     @default(10)
+  trackInventory    Boolean @default(true)
+  isAvailable       Boolean @default(true)
+
+  // Tech Component Specific
+  manufacturer String?
+  mpn          String? // Manufacturer Part Number
+  brand        String?
+
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+
+  // Status
+  isActive   Boolean @default(true)
+  isFeatured Boolean @default(false)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  subCategoryId String?
+  subCategory   SubCategory? @relation(fields: [subCategoryId], references: [id])
+
+  images         ProductImage[]
+  specifications ProductSpecification[]
+  inventory      Inventory[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  reviews        Review[]
+}
+
+model ProductImage {
+  id        String   @id @default(uuid())
+  productId String
+  url       String
+  altText   String?
+  isPrimary Boolean  @default(false)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+model ProductSpecification {
+  id        String  @id @default(uuid())
+  productId String
+  name      String // e.g., "Resistance", "Voltage", "Package Type"
+  value     String // e.g., "10K Ohm", "5V", "DIP-8"
+  unit      String? // e.g., "Ohm", "V", "mA"
+  sortOrder Int     @default(0)
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+// ============================================
+// INVENTORY MANAGEMENT
+// ============================================
+
+model Inventory {
+  id        String        @id @default(uuid())
+  productId String
+  quantity  Int
+  type      InventoryType
+  reference String? // Order ID or adjustment reference
+  notes     String?
+  createdAt DateTime      @default(now())
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id])
+}
+
+enum InventoryType {
+  RESTOCK
+  SALE
+  ADJUSTMENT
+  RETURN
+  DAMAGED
+}
+
+// ============================================
+// SHOPPING CART
+// ============================================
+
+model Cart {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user  User       @relation(fields: [userId], references: [id])
+  items CartItem[]
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  cartId    String
+  productId String
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([cartId, productId])
+}
+
+// ============================================
+// ORDERS
+// ============================================
+
+model Order {
+  id          String      @id @default(uuid())
+  orderNumber String      @unique
+  userId      String
+  status      OrderStatus @default(PENDING)
+
+  // Pricing
+  subtotal       Decimal @db.Decimal(10, 2)
+  taxAmount      Decimal @db.Decimal(10, 2)
+  shippingAmount Decimal @db.Decimal(10, 2)
+  discountAmount Decimal @default(0) @db.Decimal(10, 2)
+  totalAmount    Decimal @db.Decimal(10, 2)
+
+  // Currency
+  currency String @default("USD")
+
+  // Notes
+  customerNote String?
+  internalNote String?
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+  cancelledAt DateTime?
+
+  // Relations
+  user              User        @relation(fields: [userId], references: [id])
+  items             OrderItem[]
+  shippingAddressId String?
+  shippingAddress   Address?    @relation("ShippingAddress", fields: [shippingAddressId], references: [id])
+  billingAddressId  String?
+  billingAddress    Address?    @relation("BillingAddress", fields: [billingAddressId], references: [id])
+  payment           Payment?
+  shipments         Shipment[]
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+  RETURNED
+}
+
+model OrderItem {
+  id           String  @id @default(uuid())
+  orderId      String
+  productId    String
+  productName  String // Snapshot of product name
+  productSku   String // Snapshot of SKU
+  productImage String? // Snapshot of image URL
+
+  quantity   Int
+  price      Decimal @db.Decimal(10, 2) // Price at time of purchase
+  totalPrice Decimal @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+
+  // Relations
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+}
+
+// ============================================
+// ADDRESSES
+// ============================================
+
+model Address {
+  id     String      @id @default(uuid())
+  userId String
+  type   AddressType @default(SHIPPING)
+
+  firstName  String
+  lastName   String
+  company    String?
+  address1   String
+  address2   String?
+  city       String
+  state      String?
+  postalCode String
+  country    String  @default("US")
+  phone      String?
+
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+
+  // Order relations
+  shippingOrders Order[] @relation("ShippingAddress")
+  billingOrders  Order[] @relation("BillingAddress")
+}
+
+enum AddressType {
+  SHIPPING
+  BILLING
+  BOTH
+}
+
+// ============================================
+// PAYMENTS
+// ============================================
+
+model Payment {
+  id      String        @id @default(uuid())
+  orderId String        @unique
+  method  PaymentMethod
+  status  PaymentStatus @default(PENDING)
+
+  amount   Decimal @db.Decimal(10, 2)
+  currency String  @default("USD")
+
+  // Payment gateway details
+  transactionId   String?
+  gatewayResponse String? @db.Text
+
+  // Card details (for reference only - never store full card numbers)
+  cardLast4 String?
+  cardBrand String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+  failedAt    DateTime?
+
+  // Relations
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+enum PaymentMethod {
+  CREDIT_CARD
+  DEBIT_CARD
+  PAYPAL
+  BANK_TRANSFER
+  CASH_ON_DELIVERY
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+// ============================================
+// SHIPPING
+// ============================================
+
+model Shipment {
+  id             String         @id @default(uuid())
+  orderId        String
+  carrier        String
+  trackingNumber String?
+  status         ShipmentStatus @default(PENDING)
+
+  estimatedDelivery DateTime?
+  shippedAt         DateTime?
+  deliveredAt       DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+enum ShipmentStatus {
+  PENDING
+  LABEL_CREATED
+  SHIPPED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RETURNED
+}
+
+// ============================================
+// REVIEWS & RATINGS
+// ============================================
+
+model Review {
+  id           String   @id @default(uuid())
+  productId    String
+  userId       String
+  rating       Int // 1-5 stars
+  title        String?
+  content      String?  @db.Text
+  isVerified   Boolean  @default(false)
+  isApproved   Boolean  @default(true)
+  helpfulCount Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([productId, userId])
+}
+
+// ============================================
+// COUPONS & DISCOUNTS
+// ============================================
+
+model Coupon {
+  id          String     @id @default(uuid())
+  code        String     @unique
+  description String?
+  type        CouponType
+  value       Decimal    @db.Decimal(10, 2)
+
+  // Usage limits
+  maxUses        Int?
+  usedCount      Int  @default(0)
+  maxUsesPerUser Int?
+
+  // Time limits
+  startsAt  DateTime
+  expiresAt DateTime
+
+  // Conditions
+  minOrderAmount       Decimal? @db.Decimal(10, 2)
+  applicableCategories String[] // Category IDs
+  applicableProducts   String[] // Product IDs
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum CouponType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FREE_SHIPPING
+}
